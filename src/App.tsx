@@ -18,6 +18,7 @@ import { FleetView } from './components/views/FleetView.tsx';
 import { ReservationsView } from './components/views/ReservationsView.tsx';
 import { ReturnsAndMaintenanceView } from './components/views/ReturnsAndMaintenanceView.tsx';
 import { SettingsBackupView } from './components/views/SettingsBackupView.tsx';
+import { ContactAdminView } from './components/views/ContactAdminView.tsx';
 import { TRANSLATIONS, type Lang } from './i18n/translations.ts';
 import {
   apiFetch,
@@ -61,7 +62,8 @@ type AdminTab =
   | 'cash'
   | 'reports'
   | 'conditions'
-  | 'settings';
+  | 'settings'
+  | 'contact';
 
 interface DashboardPayload {
   stats: {
@@ -414,6 +416,7 @@ export default function App() {
     { id: 'cash', label: t.navCash, icon: 'point_of_sale', managerOnly: true },
     { id: 'reports', label: t.navReports, icon: 'bar_chart', managerOnly: true },
     { id: 'conditions', label: t.navConditions, icon: 'gavel' },
+    { id: 'contact', label: 'تواصل مع الإدارة', icon: 'support_agent' },
     { id: 'settings', label: t.navSettings, icon: 'settings_backup_restore', managerOnly: true },
   ];
 
@@ -700,6 +703,8 @@ export default function App() {
           {activeTab === 'conditions' && (
             <ConditionsView lang={lang} role={session.role} />
           )}
+
+          {activeTab === 'contact' && <ContactAdminView role={session.role} />}
 
           {activeTab === 'settings' && session.role === 'manager' && (
             <SettingsBackupView
