@@ -25,7 +25,8 @@ export const TRANSLATIONS = {
     navCash: 'Caisse & Finances',
     navReports: 'Rapports financiers',
     navConditions: 'Conditions de location',
-    navSettings: 'Sauvegardes & Paramètres',
+        navContact: 'Contact administration',
+navSettings: 'Sauvegardes & Paramètres',
 
     // Login
     loginHeroTitle: 'Gestion de Parc & Location Automobile',
@@ -223,7 +224,8 @@ export const TRANSLATIONS = {
     navCash: 'الصندوق والمالية',
     navReports: 'التقارير المالية',
     navConditions: 'شروط الكراء',
-    navSettings: 'النسخ الاحتياطي والإعدادات',
+        navContact: 'تواصل مع الإدارة',
+navSettings: 'النسخ الاحتياطي والإعدادات',
 
     loginHeroTitle: 'إدارة الأسطول وكراء السيارات',
     loginHeroSub:
@@ -408,7 +410,8 @@ export const TRANSLATIONS = {
     navCash: 'Cash Register',
     navReports: 'Financial Reports',
     navConditions: 'Rental Conditions',
-    navSettings: 'Backups & Settings',
+        navContact: 'Contact administration',
+navSettings: 'Backups & Settings',
 
     loginHeroTitle: 'Fleet & Car Rental Management',
     loginHeroSub:
