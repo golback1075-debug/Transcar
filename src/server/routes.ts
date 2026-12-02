@@ -3906,18 +3906,37 @@ export function createApiRouter() {
         reply TEXT,
         replied_by_role TEXT,
         attachment_path TEXT,
+        attachment_data BYTEA,
+        attachment_name TEXT,
+        attachment_mime TEXT,
         created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
         updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
       )
     `);
+    // Safe additive upgrades for databases where the table was created by an earlier preview.
+    await pool.query('ALTER TABLE contact_messages ADD COLUMN IF NOT EXISTS attachment_data BYTEA');
+    await pool.query('ALTER TABLE contact_messages ADD COLUMN IF NOT EXISTS attachment_name TEXT');
+    await pool.query('ALTER TABLE contact_messages ADD COLUMN IF NOT EXISTS attachment_mime TEXT');
+  }
+
+  function contactSenderUid(req: Request): string {
+    const baseUid = req.auth?.uid || '';
+    if (req.auth?.role === 'manager') return baseUid;
+    const clientId = String(req.query.clientId || req.body?.clientId || '').trim();
+    if (!/^[a-zA-Z0-9-]{8,80}$/.test(clientId)) return '';
+    return `${baseUid}:${clientId}`;
   }
 
   router.get('/contact/messages', requireAuth, async (req: Request, res: Response) => {
     try {
       await ensureContactMessagesTable();
+      if (req.auth?.role !== 'manager' && !contactSenderUid(req)) {
+        res.status(400).json({ error: 'معرّف الجهاز غير صالح. أعد تحميل الصفحة وحاول مجدداً.' });
+        return;
+      }
       const result = req.auth?.role === 'manager'
         ? await pool.query('SELECT * FROM contact_messages ORDER BY created_at DESC LIMIT 200')
-        : await pool.query('SELECT * FROM contact_messages WHERE sender_uid = $1 ORDER BY created_at DESC LIMIT 100', [req.auth?.uid || '']);
+        : await pool.query('SELECT * FROM contact_messages WHERE sender_uid = $1 ORDER BY created_at DESC LIMIT 100', [contactSenderUid(req)]);
       res.json({ messages: result.rows });
     } catch (err) {
       sendPgOrUnexpectedError(res, err, 'تعذر تحميل رسائل التواصل');
@@ -3929,21 +3948,30 @@ export function createApiRouter() {
       await ensureContactMessagesTable();
       const subject = String(req.body?.subject || '').trim().slice(0, 160);
       const body = String(req.body?.body || '').trim().slice(0, 5000);
+      const senderUid = contactSenderUid(req);
       if (!subject || !body) {
         res.status(400).json({ error: 'العنوان والرسالة مطلوبان' });
         return;
       }
-      let attachmentPath: string | null = null;
-      if (req.file) {
-        if (!isAllowedDocFile(req.file)) {
-          res.status(400).json({ error: 'نوع الملف غير مسموح. استعمل صورة أو PDF.' });
-          return;
-        }
-        attachmentPath = saveUploadedFile('documents', req.file.buffer, req.file.originalname, req.file.mimetype);
+      if (!senderUid) {
+        res.status(400).json({ error: 'معرّف الجهاز غير صالح. أعد تحميل الصفحة وحاول مجدداً.' });
+        return;
+      }
+      if (req.file && !isAllowedDocFile(req.file)) {
+        res.status(400).json({ error: 'نوع الملف غير مسموح. استعمل صورة أو PDF.' });
+        return;
       }
       const result = await pool.query(
-        'INSERT INTO contact_messages (subject, body, sender_role, sender_uid, attachment_path) VALUES ($1,$2,$3,$4,$5) RETURNING *',
-        [subject, body, req.auth?.role || 'employee', req.auth?.uid || '', attachmentPath],
+        'INSERT INTO contact_messages (subject, body, sender_role, sender_uid, attachment_data, attachment_name, attachment_mime) VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING *',
+        [
+          subject,
+          body,
+          req.auth?.role || 'employee',
+          senderUid,
+          req.file?.buffer || null,
+          req.file?.originalname?.slice(0, 255) || null,
+          req.file?.mimetype || null,
+        ],
       );
       await logAudit(req.auth, 'CREATE_CONTACT_MESSAGE', 'contact_messages', result.rows[0].id);
       await db.insert(notifications).values({ audience: 'manager', category: 'status', title: 'رسالة جديدة للإدارة', message: subject });
@@ -3957,14 +3985,30 @@ export function createApiRouter() {
   router.get('/contact/messages/:id/attachment', requireAuth, async (req: Request, res: Response) => {
     try {
       await ensureContactMessagesTable();
-      const result = await pool.query('SELECT sender_uid, attachment_path FROM contact_messages WHERE id = $1', [Number(req.params.id)]);
+      const messageId = Number(req.params.id);
+      if (!Number.isSafeInteger(messageId) || messageId <= 0) {
+        res.status(400).json({ error: 'رقم الرسالة غير صالح' });
+        return;
+      }
+      const result = await pool.query(
+        'SELECT sender_uid, attachment_path, attachment_data, attachment_name, attachment_mime FROM contact_messages WHERE id = $1',
+        [messageId],
+      );
       const row = result.rows[0];
-      if (!row || !row.attachment_path) {
+      if (!row || (!row.attachment_data && !row.attachment_path)) {
         res.status(404).json({ error: 'المرفق غير موجود' });
         return;
       }
-      if (req.auth?.role !== 'manager' && row.sender_uid !== (req.auth?.uid || '')) {
+      if (req.auth?.role !== 'manager' && row.sender_uid !== contactSenderUid(req)) {
         res.status(403).json({ error: 'غير مسموح بفتح هذا المرفق' });
+        return;
+      }
+      if (row.attachment_data) {
+        const filename = String(row.attachment_name || 'attachment').replace(/[\r\n"]/g, '_');
+        res.setHeader('Content-Type', row.attachment_mime || 'application/octet-stream');
+        res.setHeader('Content-Disposition', `inline; filename="${filename}"`);
+        res.setHeader('Cache-Control', 'private, no-store');
+        res.send(row.attachment_data);
         return;
       }
       const stored = resolveStoredFile(String(row.attachment_path));
@@ -3981,22 +4025,27 @@ export function createApiRouter() {
   router.post('/contact/messages/:id/reply', requireAuth, requireManager, async (req: Request, res: Response) => {
     try {
       await ensureContactMessagesTable();
+      const messageId = Number(req.params.id);
       const reply = String(req.body?.reply || '').trim().slice(0, 5000);
+      if (!Number.isSafeInteger(messageId) || messageId <= 0) {
+        res.status(400).json({ error: 'رقم الرسالة غير صالح' });
+        return;
+      }
       if (!reply) {
         res.status(400).json({ error: 'اكتب الرد قبل الإرسال' });
         return;
       }
       const result = await pool.query(
         "UPDATE contact_messages SET reply = $1, replied_by_role = 'manager', status = 'replied', updated_at = NOW() WHERE id = $2 RETURNING *",
-        [reply, Number(req.params.id)],
+        [reply, messageId],
       );
       if (!result.rowCount) {
         res.status(404).json({ error: 'الرسالة غير موجودة' });
         return;
       }
-      await logAudit(req.auth, 'REPLY_CONTACT_MESSAGE', 'contact_messages', Number(req.params.id));
+      await logAudit(req.auth, 'REPLY_CONTACT_MESSAGE', 'contact_messages', messageId);
       await db.insert(notifications).values({ audience: 'all', category: 'status', title: 'رد جديد من الإدارة', message: String(result.rows[0].subject || 'تم الرد على رسالتك') });
-      broadcastSyncEvent({ type: 'notification', entity: 'contact_messages', id: Number(req.params.id) });
+      broadcastSyncEvent({ type: 'notification', entity: 'contact_messages', id: messageId });
       res.json({ message: result.rows[0] });
     } catch (err) {
       sendPgOrUnexpectedError(res, err, 'تعذر إرسال الرد');
@@ -4006,20 +4055,25 @@ export function createApiRouter() {
   router.patch('/contact/messages/:id/status', requireAuth, requireManager, async (req: Request, res: Response) => {
     try {
       await ensureContactMessagesTable();
+      const messageId = Number(req.params.id);
       const status = String(req.body?.status || '');
+      if (!Number.isSafeInteger(messageId) || messageId <= 0) {
+        res.status(400).json({ error: 'رقم الرسالة غير صالح' });
+        return;
+      }
       if (!['new', 'in_progress', 'replied'].includes(status)) {
         res.status(400).json({ error: 'حالة الرسالة غير صالحة' });
         return;
       }
       const result = await pool.query(
         'UPDATE contact_messages SET status = $1, updated_at = NOW() WHERE id = $2 RETURNING *',
-        [status, Number(req.params.id)],
+        [status, messageId],
       );
       if (!result.rowCount) {
         res.status(404).json({ error: 'الرسالة غير موجودة' });
         return;
       }
-      broadcastSyncEvent({ type: 'notification', entity: 'contact_messages', id: Number(req.params.id) });
+      broadcastSyncEvent({ type: 'notification', entity: 'contact_messages', id: messageId });
       res.json({ message: result.rows[0] });
     } catch (err) {
       sendPgOrUnexpectedError(res, err, 'تعذر تحديث حالة الرسالة');
