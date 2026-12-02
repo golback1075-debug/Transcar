@@ -5,7 +5,7 @@ import express, { type NextFunction, type Request, type Response } from 'express
 import multer from 'multer';
 import JSZip from 'jszip';
 import { and, desc, eq, isNull, ne, sql } from 'drizzle-orm';
-import { db } from '../db/index.ts';
+import { db, pool } from '../db/index.ts';
 import {
   agencyRoles,
   auditLogs,
@@ -3886,6 +3886,117 @@ export function createApiRouter() {
       res.status(201).json({ version: created });
     } catch (err) {
       sendPgOrUnexpectedError(res, err, 'Impossible de publier les conditions');
+    }
+  });
+
+
+  // ==========================================
+  // CONTACT ADMINISTRATION
+  // ==========================================
+
+  async function ensureContactMessagesTable() {
+    await pool.query(`
+      CREATE TABLE IF NOT EXISTS contact_messages (
+        id BIGSERIAL PRIMARY KEY,
+        subject TEXT NOT NULL,
+        body TEXT NOT NULL,
+        sender_role TEXT NOT NULL,
+        sender_uid TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'new',
+        reply TEXT,
+        replied_by_role TEXT,
+        attachment_path TEXT,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      )
+    `);
+  }
+
+  router.get('/contact/messages', requireAuth, async (req: Request, res: Response) => {
+    try {
+      await ensureContactMessagesTable();
+      const result = req.auth?.role === 'manager'
+        ? await pool.query('SELECT * FROM contact_messages ORDER BY created_at DESC LIMIT 200')
+        : await pool.query('SELECT * FROM contact_messages WHERE sender_uid = $1 ORDER BY created_at DESC LIMIT 100', [req.auth?.uid || '']);
+      res.json({ messages: result.rows });
+    } catch (err) {
+      sendPgOrUnexpectedError(res, err, 'تعذر تحميل رسائل التواصل');
+    }
+  });
+
+  router.post('/contact/messages', requireAuth, upload.single('attachment'), async (req: Request, res: Response) => {
+    try {
+      await ensureContactMessagesTable();
+      const subject = String(req.body?.subject || '').trim().slice(0, 160);
+      const body = String(req.body?.body || '').trim().slice(0, 5000);
+      if (!subject || !body) {
+        res.status(400).json({ error: 'العنوان والرسالة مطلوبان' });
+        return;
+      }
+      let attachmentPath: string | null = null;
+      if (req.file) {
+        if (!isAllowedDocFile(req.file)) {
+          res.status(400).json({ error: 'نوع الملف غير مسموح. استعمل صورة أو PDF.' });
+          return;
+        }
+        attachmentPath = saveUploadedFile('documents', req.file.buffer, req.file.originalname, req.file.mimetype);
+      }
+      const result = await pool.query(
+        'INSERT INTO contact_messages (subject, body, sender_role, sender_uid, attachment_path) VALUES ($1,$2,$3,$4,$5) RETURNING *',
+        [subject, body, req.auth?.role || 'employee', req.auth?.uid || '', attachmentPath],
+      );
+      await logAudit(req.auth, 'CREATE_CONTACT_MESSAGE', 'contact_messages', result.rows[0].id);
+      broadcastSyncEvent({ type: 'notification', entity: 'contact_messages', id: result.rows[0].id });
+      res.status(201).json({ message: result.rows[0] });
+    } catch (err) {
+      sendPgOrUnexpectedError(res, err, 'تعذر إرسال الرسالة');
+    }
+  });
+
+  router.post('/contact/messages/:id/reply', requireAuth, requireManager, async (req: Request, res: Response) => {
+    try {
+      await ensureContactMessagesTable();
+      const reply = String(req.body?.reply || '').trim().slice(0, 5000);
+      if (!reply) {
+        res.status(400).json({ error: 'اكتب الرد قبل الإرسال' });
+        return;
+      }
+      const result = await pool.query(
+        "UPDATE contact_messages SET reply = $1, replied_by_role = 'manager', status = 'replied', updated_at = NOW() WHERE id = $2 RETURNING *",
+        [reply, Number(req.params.id)],
+      );
+      if (!result.rowCount) {
+        res.status(404).json({ error: 'الرسالة غير موجودة' });
+        return;
+      }
+      await logAudit(req.auth, 'REPLY_CONTACT_MESSAGE', 'contact_messages', Number(req.params.id));
+      broadcastSyncEvent({ type: 'notification', entity: 'contact_messages', id: Number(req.params.id) });
+      res.json({ message: result.rows[0] });
+    } catch (err) {
+      sendPgOrUnexpectedError(res, err, 'تعذر إرسال الرد');
+    }
+  });
+
+  router.patch('/contact/messages/:id/status', requireAuth, requireManager, async (req: Request, res: Response) => {
+    try {
+      await ensureContactMessagesTable();
+      const status = String(req.body?.status || '');
+      if (!['new', 'in_progress', 'replied'].includes(status)) {
+        res.status(400).json({ error: 'حالة الرسالة غير صالحة' });
+        return;
+      }
+      const result = await pool.query(
+        'UPDATE contact_messages SET status = $1, updated_at = NOW() WHERE id = $2 RETURNING *',
+        [status, Number(req.params.id)],
+      );
+      if (!result.rowCount) {
+        res.status(404).json({ error: 'الرسالة غير موجودة' });
+        return;
+      }
+      broadcastSyncEvent({ type: 'notification', entity: 'contact_messages', id: Number(req.params.id) });
+      res.json({ message: result.rows[0] });
+    } catch (err) {
+      sendPgOrUnexpectedError(res, err, 'تعذر تحديث حالة الرسالة');
     }
   });
 
