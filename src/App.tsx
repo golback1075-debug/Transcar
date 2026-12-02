@@ -416,7 +416,7 @@ export default function App() {
     { id: 'cash', label: t.navCash, icon: 'point_of_sale', managerOnly: true },
     { id: 'reports', label: t.navReports, icon: 'bar_chart', managerOnly: true },
     { id: 'conditions', label: t.navConditions, icon: 'gavel' },
-    { id: 'contact', label: 'تواصل مع الإدارة', icon: 'support_agent' },
+    { id: 'contact', label: t.navContact, icon: 'support_agent' },
     { id: 'settings', label: t.navSettings, icon: 'settings_backup_restore', managerOnly: true },
   ];
 
