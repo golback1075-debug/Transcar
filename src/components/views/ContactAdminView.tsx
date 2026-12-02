@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { apiFetch } from '../../lib/api.ts';
+import { apiFetch, authorizedFileUrl } from '../../lib/api.ts';
 
 type ContactMessage = {
   id: number;
@@ -139,7 +139,7 @@ export const ContactAdminView: React.FC<Props> = ({ role }) => {
             <span className="rounded-full bg-gray-100 px-3 py-1 text-xs font-semibold">{statusLabels[message.status] || message.status}</span>
           </div>
           <p className="whitespace-pre-wrap text-sm leading-7 text-gray-800">{message.body}</p>
-          {message.attachment_path && <p className="text-xs text-gray-500">يوجد مرفق محفوظ مع الرسالة.</p>}
+          {message.attachment_path && <a className="inline-flex rounded-lg border border-gray-300 px-3 py-2 text-xs font-semibold text-[#93000B]" href={authorizedFileUrl(`/api/contact/messages/${message.id}/attachment`)} target="_blank" rel="noreferrer">فتح المرفق</a>}
           {message.reply && (
             <div className="rounded-lg border-r-4 border-[#93000B] bg-gray-50 p-4">
               <p className="mb-1 text-xs font-bold text-[#93000B]">رد الإدارة</p>
