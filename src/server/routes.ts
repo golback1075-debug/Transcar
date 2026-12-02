@@ -3946,10 +3946,35 @@ export function createApiRouter() {
         [subject, body, req.auth?.role || 'employee', req.auth?.uid || '', attachmentPath],
       );
       await logAudit(req.auth, 'CREATE_CONTACT_MESSAGE', 'contact_messages', result.rows[0].id);
+      await db.insert(notifications).values({ audience: 'manager', category: 'status', title: 'رسالة جديدة للإدارة', message: subject });
       broadcastSyncEvent({ type: 'notification', entity: 'contact_messages', id: result.rows[0].id });
       res.status(201).json({ message: result.rows[0] });
     } catch (err) {
       sendPgOrUnexpectedError(res, err, 'تعذر إرسال الرسالة');
+    }
+  });
+
+  router.get('/contact/messages/:id/attachment', requireAuth, async (req: Request, res: Response) => {
+    try {
+      await ensureContactMessagesTable();
+      const result = await pool.query('SELECT sender_uid, attachment_path FROM contact_messages WHERE id = $1', [Number(req.params.id)]);
+      const row = result.rows[0];
+      if (!row || !row.attachment_path) {
+        res.status(404).json({ error: 'المرفق غير موجود' });
+        return;
+      }
+      if (req.auth?.role !== 'manager' && row.sender_uid !== (req.auth?.uid || '')) {
+        res.status(403).json({ error: 'غير مسموح بفتح هذا المرفق' });
+        return;
+      }
+      const stored = resolveStoredFile(String(row.attachment_path));
+      if (!stored) {
+        res.status(404).json({ error: 'الملف غير متاح على الخادم' });
+        return;
+      }
+      res.sendFile(stored.absPath);
+    } catch (err) {
+      sendPgOrUnexpectedError(res, err, 'تعذر فتح المرفق');
     }
   });
 
@@ -3970,6 +3995,7 @@ export function createApiRouter() {
         return;
       }
       await logAudit(req.auth, 'REPLY_CONTACT_MESSAGE', 'contact_messages', Number(req.params.id));
+      await db.insert(notifications).values({ audience: 'all', category: 'status', title: 'رد جديد من الإدارة', message: String(result.rows[0].subject || 'تم الرد على رسالتك') });
       broadcastSyncEvent({ type: 'notification', entity: 'contact_messages', id: Number(req.params.id) });
       res.json({ message: result.rows[0] });
     } catch (err) {
