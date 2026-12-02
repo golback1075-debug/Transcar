@@ -1,13 +1,22 @@
 import crypto from 'node:crypto';
 import type { NextFunction, Request, Response } from 'express';
-import { getApps, initializeApp } from 'firebase-admin/app';
-import { getAuth } from 'firebase-admin/auth';
 import firebaseConfig from '../../firebase-applet-config.json' with { type: 'json' };
 import { db } from '../db/index.ts';
 import { auditLogs } from '../db/schema.ts';
 
-if (getApps().length === 0) {
-  initializeApp({ projectId: firebaseConfig.projectId });
+let firebaseAuthInstance: any = null;
+
+async function getFirebaseAuthInstance() {
+  if (firebaseAuthInstance) return firebaseAuthInstance;
+  const [appSdk, authSdk] = await Promise.all([
+    import('firebase-admin/app'),
+    import('firebase-admin/auth'),
+  ]);
+  if (appSdk.getApps().length === 0) {
+    appSdk.initializeApp({ projectId: firebaseConfig.projectId });
+  }
+  firebaseAuthInstance = authSdk.getAuth();
+  return firebaseAuthInstance;
 }
 
 let runtimeSessionSecret = process.env.SESSION_SECRET || '';
@@ -136,7 +145,8 @@ export function verifyContractAccessToken(
 }
 
 export async function verifyFirebaseToken(idToken: string) {
-  return getAuth().verifyIdToken(idToken);
+  const firebaseAuth = await getFirebaseAuthInstance();
+  return firebaseAuth.verifyIdToken(idToken);
 }
 
 export async function requireAuth(req: Request, res: Response, next: NextFunction) {
