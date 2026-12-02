@@ -15,6 +15,17 @@ type ContactMessage = {
 
 interface Props { role: 'manager' | 'employee' }
 
+function getContactClientId(): string {
+  const key = 'transcar_contact_client_id';
+  const existing = localStorage.getItem(key);
+  if (existing && /^[a-zA-Z0-9-]{8,80}$/.test(existing)) return existing;
+  const created = typeof crypto !== 'undefined' && 'randomUUID' in crypto
+    ? crypto.randomUUID()
+    : `device-${Date.now()}-${Math.random().toString(36).slice(2, 12)}`;
+  localStorage.setItem(key, created);
+  return created;
+}
+
 const statusLabels: Record<string, string> = {
   new: 'جديدة',
   in_progress: 'قيد المعالجة',
@@ -33,7 +44,8 @@ export const ContactAdminView: React.FC<Props> = ({ role }) => {
 
   const loadMessages = useCallback(async () => {
     try {
-      const data = await apiFetch<{ messages: ContactMessage[] }>('/api/contact/messages');
+      const clientId = getContactClientId();
+      const data = await apiFetch<{ messages: ContactMessage[] }>(`/api/contact/messages?clientId=${encodeURIComponent(clientId)}`);
       setMessages(data.messages || []);
       setError('');
     } catch (e) {
@@ -51,6 +63,7 @@ export const ContactAdminView: React.FC<Props> = ({ role }) => {
       const form = new FormData();
       form.append('subject', subject.trim());
       form.append('body', body.trim());
+      form.append('clientId', getContactClientId());
       if (attachment) form.append('attachment', attachment);
       await apiFetch('/api/contact/messages', { method: 'POST', body: form });
       setSubject(''); setBody(''); setAttachment(null);
@@ -139,7 +152,7 @@ export const ContactAdminView: React.FC<Props> = ({ role }) => {
             <span className="rounded-full bg-gray-100 px-3 py-1 text-xs font-semibold">{statusLabels[message.status] || message.status}</span>
           </div>
           <p className="whitespace-pre-wrap text-sm leading-7 text-gray-800">{message.body}</p>
-          {message.attachment_path && <a className="inline-flex rounded-lg border border-gray-300 px-3 py-2 text-xs font-semibold text-[#93000B]" href={authorizedFileUrl(`/api/contact/messages/${message.id}/attachment`)} target="_blank" rel="noreferrer">فتح المرفق</a>}
+          {message.attachment_path && <a className="inline-flex rounded-lg border border-gray-300 px-3 py-2 text-xs font-semibold text-[#93000B]" href={authorizedFileUrl(`/api/contact/messages/${message.id}/attachment?clientId=${encodeURIComponent(getContactClientId())}`)} target="_blank" rel="noreferrer">فتح المرفق</a>}
           {message.reply && (
             <div className="rounded-lg border-r-4 border-[#93000B] bg-gray-50 p-4">
               <p className="mb-1 text-xs font-bold text-[#93000B]">رد الإدارة</p>
